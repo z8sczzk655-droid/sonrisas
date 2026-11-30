@@ -3,7 +3,7 @@
   "outputDirectory": "public",
   "cleanUrls": true,
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/index" }
+    { "source": "/api/:ruta*", "destination": "/api/index?__ruta=:ruta*" }
   ],
   "headers": [
     {

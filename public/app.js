@@ -132,7 +132,8 @@
     let horas = [];
     try {
       const r = await fetch(`/api/disponibilidad?fecha=${encodeURIComponent(fecha)}`);
-      horas = (await r.json()).horas;
+      if (!r.ok) throw new Error(r.status);
+      horas = (await r.json()).horas || [];
     } catch {
       cont.innerHTML = '<p class="slots-empty">No pudimos cargar las horas. Intenta de nuevo.</p>';
       return;

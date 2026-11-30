@@ -318,6 +318,8 @@ def rutas(environ, start):
     metodo = environ["REQUEST_METHOD"]
     ruta = environ.get("PATH_INFO", "/") or "/"
     query = parse_qs(environ.get("QUERY_STRING", ""))
+    if "__ruta" in query:  # en Vercel, vercel.json reescribe /api/<ruta> a /api/index?__ruta=<ruta>
+        ruta = "/api/" + query["__ruta"][0].strip("/")
 
     if metodo == "GET":
         if ruta == "/api/clinica":
