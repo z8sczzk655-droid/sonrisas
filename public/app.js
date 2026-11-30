@@ -53,6 +53,7 @@
   async function cargarClinica() {
     try {
       const r = await fetch("/api/clinica");
+      if (!r.ok) throw new Error(r.status);
       clinica = await r.json();
     } catch {
       $("#proxima").textContent = "Sin conexión";

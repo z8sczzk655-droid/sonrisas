@@ -321,7 +321,11 @@ def rutas(environ, start):
 
     if metodo == "GET":
         if ruta == "/api/clinica":
-            return json_resp(start, 200, {**CLINICA, "proxima": proxima_hora(), "hoy": ahora().date().isoformat()})
+            try:
+                proxima = proxima_hora()
+            except SinAlmacen:
+                proxima = None
+            return json_resp(start, 200, {**CLINICA, "proxima": proxima, "hoy": ahora().date().isoformat()})
         if ruta == "/api/disponibilidad":
             fecha = query.get("fecha", [""])[0]
             return json_resp(start, 200, {"fecha": fecha, "horas": horas_libres(fecha)})
