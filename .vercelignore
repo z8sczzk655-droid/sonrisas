@@ -1,0 +1,6 @@
+data/
+server.py
+*.zip
+*.md
+.claude/
+__pycache__/

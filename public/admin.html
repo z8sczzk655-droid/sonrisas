@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Citas · Sonrisas</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600&family=Fraunces:opsz,wght@9..144,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .admin { padding: var(--s7) 0 var(--s9); }
+    .admin-head { display: flex; flex-wrap: wrap; gap: var(--s4); justify-content: space-between; align-items: end; margin-bottom: var(--s6); }
+    .login { max-width: 380px; margin: var(--s9) auto; }
+    .login .field { margin-bottom: var(--s4); }
+    .filters { display: flex; gap: var(--s2); flex-wrap: wrap; }
+    .filters button[aria-pressed="true"] { background: var(--primary-soft); border-color: var(--primary); color: var(--text); }
+    .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); }
+    table { width: 100%; border-collapse: collapse; font-size: .9375rem; }
+    th, td { text-align: left; padding: var(--s3) var(--s4); border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-size: .8125rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); white-space: nowrap; }
+    tr:last-child td { border-bottom: 0; }
+    td.nowrap { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .badge { display: inline-block; padding: 2px 10px; border-radius: var(--r-pill); font-size: .8125rem; font-weight: 600; }
+    .badge.confirmada { background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--success); }
+    .badge.cancelada { background: var(--surface-alt); color: var(--text-muted); }
+    tr.cancelada td:not(:last-child) { color: var(--text-muted); text-decoration: line-through; text-decoration-color: var(--border); }
+    .empty { padding: var(--s7); text-align: center; color: var(--text-muted); }
+    .nota { max-width: 32ch; color: var(--text-muted); }
+  </style>
+</head>
+<body>
+  <header class="nav scrolled">
+    <div class="wrap">
+      <a class="logo" href="/">Sonrisas</a>
+      <span class="small muted">Panel de citas</span>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="login" id="login">
+      <h1 style="font-size:2rem;margin-bottom:var(--s5)">Entrar al panel</h1>
+      <form id="form-login">
+        <div class="field">
+          <label for="clave">Clave de acceso</label>
+          <input id="clave" type="password" autocomplete="current-password" required aria-describedby="err-clave">
+          <p class="error-msg" id="err-clave"></p>
+        </div>
+        <button class="btn btn-primary" type="submit">Entrar</button>
+      </form>
+    </section>
+
+    <section class="admin" id="panel" hidden>
+      <div class="admin-head">
+        <div>
+          <h1 style="font-size:2.125rem">Citas</h1>
+          <p class="muted small" id="resumen" aria-live="polite"></p>
+        </div>
+        <div class="filters" role="group" aria-label="Filtrar citas">
+          <button class="btn btn-secondary btn-sm" data-f="proximas" aria-pressed="true">Próximas</button>
+          <button class="btn btn-secondary btn-sm" data-f="todas" aria-pressed="false">Todas</button>
+          <button class="btn btn-secondary btn-sm" id="salir" type="button">Salir</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Fecha</th><th>Hora</th><th>Paciente</th><th>Contacto</th><th>Servicio</th><th>Nota</th><th>Estado</th><th><span class="sr-only">Acciones</span></th></tr>
+          </thead>
+          <tbody id="filas"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="admin.js"></script>
+</body>
+</html>

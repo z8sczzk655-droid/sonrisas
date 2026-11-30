@@ -1,0 +1,6 @@
+data/
+.vercel/
+.claude/
+*.zip
+.DS_Store
+__pycache__/
