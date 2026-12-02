@@ -1,7 +1,7 @@
 """Servidor local de Sonrisas.  Uso:  python3 server.py   (puerto 3000)
 
 La lógica vive en api/index.py, que es lo mismo que corre en Vercel.
-En local las citas se guardan en data/citas.json.
+En local la base de datos es SQLite (data/sonrisas.db); con DATABASE_URL usa PostgreSQL.
 """
 
 import os
@@ -23,5 +23,5 @@ class Registro(WSGIRequestHandler):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "3000"))
     print(f"Sonrisas en http://localhost:{port}")
-    print(f"Panel de citas: http://localhost:{port}/admin  ·  clave: {ADMIN_CLAVE}", flush=True)
+    print(f"Panel: http://localhost:{port}/admin  ·  botón «Entrar como demo» o clave: {ADMIN_CLAVE}", flush=True)
     make_server("127.0.0.1", port, application, server_class=Servidor, handler_class=Registro).serve_forever()

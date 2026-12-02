@@ -1,8 +1,9 @@
-"""Sonrisas — API de citas (WSGI, sin dependencias).
+"""Sonrisas — API de citas (WSGI).
 
-En Vercel corre como función serverless y guarda las citas en Upstash Redis
-(variables KV_REST_API_URL / KV_REST_API_TOKEN que crea la integración de Vercel).
-En local, sin esas variables, guarda en data/citas.json.
+Proyecto de portafolio: una clínica dental ficticia con agenda en línea.
+Base de datos SQL: PostgreSQL en Vercel (variable DATABASE_URL, la crea la integración de Neon)
+y SQLite en local cuando no hay DATABASE_URL. El esquema está en db/schema.sql y es el mismo para
+los dos motores.
 """
 
 import hmac
@@ -10,32 +11,33 @@ import json
 import os
 import re
 import secrets
+import sqlite3
+import sys
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, unquote
-from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _demo as demo  # noqa: E402
 
 RAIZ = Path(__file__).resolve().parent.parent
 PUBLIC_DIR = RAIZ / "public"
 DATA_DIR = RAIZ / "data"
+SCHEMA = RAIZ / "db" / "schema.sql"
 
 EN_VERCEL = bool(os.environ.get("VERCEL"))
 ZONA = ZoneInfo(os.environ.get("ZONA_HORARIA", "America/Mexico_City"))
+DB_URL = os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL")
+DEMO_CLAVE = "demo"  # clave pública del botón "Entrar como demo"
 
-# ─── Configuración de la clínica (EDITAR con los datos reales) ───────────────
+# ─── Configuración de la clínica ────────────────────────────────────────────
+# Los servicios y el equipo viven en la base de datos (se cargan desde api/_demo.py).
 CLINICA = {
-    "servicios": [
-        {"id": "valoracion", "nombre": "Valoración general", "descripcion": "Revisión completa y plan de tratamiento."},
-        {"id": "limpieza", "nombre": "Limpieza dental", "descripcion": "Profilaxis y eliminación de sarro."},
-        {"id": "ortodoncia", "nombre": "Ortodoncia", "descripcion": "Brackets y alineadores transparentes."},
-        {"id": "blanqueamiento", "nombre": "Blanqueamiento", "descripcion": "Aclarado del esmalte supervisado."},
-        {"id": "endodoncia", "nombre": "Endodoncia", "descripcion": "Tratamiento de conductos."},
-        {"id": "urgencia", "nombre": "Urgencia dental", "descripcion": "Dolor, golpes o piezas rotas."},
-    ],
-    # Horario de EJEMPLO. 0 = domingo … 6 = sábado. None = cerrado.
+    # 0 = domingo … 6 = sábado. None = cerrado.
     "horario": {
         0: None,
         1: ["09:00", "19:00"],
@@ -48,6 +50,7 @@ CLINICA = {
     "duracionMin": 30,
     "diasAdelante": 60,
 }
+IDS_SERVICIO = {s["id"] for s in demo.SERVICIOS}
 # ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -55,96 +58,199 @@ class SinAlmacen(Exception):
     pass
 
 
-# ─── Almacenamiento ─────────────────────────────────────────────────────────
-# Modelo: hash "citas" (id → JSON de la cita) y hash "dia:<fecha>" (hora → id).
-# Reservar = HSETNX en el día, que es atómico: dos pacientes no pueden quedarse la misma hora.
+# ─── Base de datos ──────────────────────────────────────────────────────────
 
-class Redis:
-    def __init__(self, url, token):
-        self.url, self.token = url.rstrip("/"), token
-
-    def cmd(self, *args):
-        req = Request(self.url, data=json.dumps(args).encode(), method="POST",
-                      headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
-        with urlopen(req, timeout=8) as r:
-            resp = json.loads(r.read())
-        if "error" in resp:
-            raise RuntimeError(resp["error"])
-        return resp["result"]
-
-    def ocupadas(self, fecha):
-        return set(self.cmd("HKEYS", f"dia:{fecha}") or [])
-
-    def reservar(self, cita):
-        if not self.cmd("HSETNX", f"dia:{cita['fecha']}", cita["hora"], cita["id"]):
-            return False
-        self.cmd("HSET", "citas", cita["id"], json.dumps(cita, ensure_ascii=False))
-        return True
-
-    def todas(self):
-        plano = self.cmd("HGETALL", "citas") or []
-        return [json.loads(v) for v in plano[1::2]]
-
-    def cancelar(self, id_):
-        crudo = self.cmd("HGET", "citas", id_)
-        if not crudo:
-            return None
-        cita = json.loads(crudo)
-        cita["estado"] = "cancelada"
-        self.cmd("HSET", "citas", id_, json.dumps(cita, ensure_ascii=False))
-        if self.cmd("HGET", f"dia:{cita['fecha']}", cita["hora"]) == id_:
-            self.cmd("HDEL", f"dia:{cita['fecha']}", cita["hora"])
-        return cita
+# SQLite guarda fechas como texto ISO; lo hacemos explícito (el adaptador por defecto está obsoleto).
+sqlite3.register_adapter(date, lambda d: d.isoformat())
+sqlite3.register_adapter(datetime, lambda d: d.isoformat(timespec="seconds"))
 
 
-class Archivo:
-    """Para desarrollo local: data/citas.json."""
-    lock = threading.Lock()
-    ruta = DATA_DIR / "citas.json"
+class Sesion:
+    """Una conexión abierta. Las consultas se escriben con "?" y se traducen a "%s" en Postgres."""
 
-    def _leer(self):
+    def __init__(self, con, pg):
+        self.con, self.pg = con, pg
+
+    def _sql(self, sql):
+        return sql.replace("?", "%s") if self.pg else sql
+
+    def q(self, sql, params=()):
+        return self.con.execute(self._sql(sql), params)
+
+    def filas(self, sql, params=()):
+        return self.q(sql, params).fetchall()
+
+    def uno(self, sql, params=()):
+        return self.q(sql, params).fetchone()
+
+    def muchas(self, sql, lista):
+        self.con.cursor().executemany(self._sql(sql), lista)
+
+
+def texto_fecha(v):
+    return v.isoformat(timespec="seconds") if isinstance(v, datetime) else str(v)
+
+
+COLUMNAS_CITA = "id, servicio_id, fecha, hora, nombre, telefono, email, nota, estado, creada"
+
+
+def fila_a_cita(f):
+    c = dict(zip(["id", "servicio", "fecha", "hora", "nombre", "telefono", "email", "nota", "estado", "creada"], f))
+    c["fecha"], c["creada"] = texto_fecha(c["fecha"]), texto_fecha(c["creada"])
+    return c
+
+
+class BaseSQL:
+    def __init__(self, url=None, ruta=None):
+        self.url, self.ruta, self.pg = url, ruta, bool(url)
+        if self.pg:
+            import psycopg  # solo hace falta en producción (requirements.txt)
+            self._psycopg = psycopg
+            self.Integridad = psycopg.IntegrityError
+        else:
+            self.Integridad = sqlite3.IntegrityError
+        self.lista = False
+        self.lock = threading.Lock()
+
+    @contextmanager
+    def sesion(self):
+        if self.pg:
+            # prepare_threshold=None: sin sentencias preparadas, compatible con el pooler de Neon.
+            con = self._psycopg.connect(self.url, connect_timeout=8, prepare_threshold=None)
+        else:
+            DATA_DIR.mkdir(exist_ok=True)
+            con = sqlite3.connect(self.ruta, timeout=10)
+            con.execute("PRAGMA foreign_keys = ON")
         try:
-            return json.loads(self.ruta.read_text("utf-8"))
-        except (FileNotFoundError, json.JSONDecodeError):
-            return []
+            yield Sesion(con, self.pg)
+            con.commit()
+        except BaseException:
+            con.rollback()
+            raise
+        finally:
+            con.close()
 
-    def _guardar(self, citas):
-        DATA_DIR.mkdir(exist_ok=True)
-        tmp = self.ruta.with_suffix(".tmp")
-        tmp.write_text(json.dumps(citas, ensure_ascii=False, indent=2), "utf-8")
-        tmp.replace(self.ruta)
+    def preparar(self):
+        """Crea las tablas y carga la demo la primera vez. Una vez por proceso."""
+        if self.lista:
+            return
+        with self.lock:
+            if self.lista:
+                return
+            sentencias = "\n".join(l for l in SCHEMA.read_text("utf-8").splitlines() if not l.strip().startswith("--"))
+            with self.sesion() as s:
+                for sql in filter(str.strip, sentencias.split(";")):
+                    s.q(sql)
+                if s.uno("SELECT COUNT(*) FROM servicios")[0] == 0:
+                    self._sembrar(s)
+            self.lista = True
+
+    def _sembrar(self, s):
+        s.q("DELETE FROM citas")
+        s.q("DELETE FROM servicios")
+        s.q("DELETE FROM dentistas")
+        s.muchas("INSERT INTO servicios (id, nombre, descripcion, duracion_min, precio_mxn, orden) VALUES (?, ?, ?, ?, ?, ?)",
+                 [(x["id"], x["nombre"], x["descripcion"], x["duracion_min"], x["precio_mxn"], i) for i, x in enumerate(demo.SERVICIOS)])
+        s.muchas("INSERT INTO dentistas (id, nombre, especialidad, bio, anios_experiencia, orden) VALUES (?, ?, ?, ?, ?, ?)",
+                 [(x["id"], x["nombre"], x["especialidad"], x["bio"], x["anios_experiencia"], i) for i, x in enumerate(demo.DENTISTAS)])
+        momento = ahora()
+        citas = demo.generar_citas(momento.date(), horas_horario, momento)
+        s.muchas(f"INSERT INTO citas ({COLUMNAS_CITA}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 [(c["id"], c["servicio"], date.fromisoformat(c["fecha"]), c["hora"], c["nombre"], c["telefono"],
+                   c["email"], c["nota"], c["estado"], datetime.fromisoformat(c["creada"])) for c in citas])
+
+    # ── Consultas ──
+
+    def publico(self, desde, hasta):
+        """Todo lo que necesita la página en una sola conexión."""
+        with self.sesion() as s:
+            servicios = [dict(zip(["id", "nombre", "descripcion", "duracion_min", "precio_mxn"], f)) for f in s.filas(
+                "SELECT id, nombre, descripcion, duracion_min, precio_mxn FROM servicios ORDER BY orden")]
+            dentistas = [dict(zip(["id", "nombre", "especialidad", "bio", "anios_experiencia"], f)) for f in s.filas(
+                "SELECT id, nombre, especialidad, bio, anios_experiencia FROM dentistas ORDER BY orden")]
+            ocupadas = {(texto_fecha(f), h) for f, h in s.filas(
+                "SELECT fecha, hora FROM citas WHERE estado = 'confirmada' AND fecha BETWEEN ? AND ?", (desde, hasta))}
+        return servicios, dentistas, ocupadas
 
     def ocupadas(self, fecha):
-        return {c["hora"] for c in self._leer() if c["fecha"] == fecha and c.get("estado") != "cancelada"}
+        with self.sesion() as s:
+            return {h for (h,) in s.filas("SELECT hora FROM citas WHERE fecha = ? AND estado = 'confirmada'", (fecha,))}
 
     def reservar(self, cita):
-        with self.lock:
-            citas = self._leer()
-            if any(c["fecha"] == cita["fecha"] and c["hora"] == cita["hora"] and c.get("estado") != "cancelada" for c in citas):
-                return False
-            citas.append(cita)
-            self._guardar(citas)
+        try:
+            with self.sesion() as s:
+                s.q(f"INSERT INTO citas ({COLUMNAS_CITA}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (cita["id"], cita["servicio"], date.fromisoformat(cita["fecha"]), cita["hora"], cita["nombre"],
+                     cita["telefono"], cita["email"], cita["nota"], cita["estado"], datetime.fromisoformat(cita["creada"])))
             return True
+        except self.Integridad:  # el índice citas_una_por_hora rechazó la reserva
+            return False
 
-    def todas(self):
-        return self._leer()
+    def panel(self):
+        with self.sesion() as s:
+            citas = [fila_a_cita(f) for f in s.filas(f"SELECT {COLUMNAS_CITA} FROM citas ORDER BY fecha, hora")]
+            servicios = [{"id": i, "nombre": n} for i, n in s.filas("SELECT id, nombre FROM servicios ORDER BY orden")]
+        return citas, servicios
 
     def cancelar(self, id_):
-        with self.lock:
-            citas = self._leer()
-            cita = next((c for c in citas if c["id"] == id_), None)
-            if cita:
-                cita["estado"] = "cancelada"
-                self._guardar(citas)
-            return cita
+        with self.sesion() as s:
+            s.q("UPDATE citas SET estado = 'cancelada' WHERE id = ?", (id_,))
+            f = s.uno(f"SELECT {COLUMNAS_CITA} FROM citas WHERE id = ?", (id_,))
+        return fila_a_cita(f) if f else None
+
+    def estadisticas(self, hoy):
+        semana = hoy + timedelta(days=6)
+        with self.sesion() as s:
+            hoy_n, proximas, canceladas, total = s.uno(SQL_RESUMEN, (hoy, hoy))
+            ingresos = s.uno(SQL_INGRESOS, (hoy,))[0]
+            por_servicio = [{"nombre": n, "citas": c} for n, c in s.filas(SQL_POR_SERVICIO)]
+            por_dia = {texto_fecha(f): c for f, c in s.filas(SQL_POR_DIA, (hoy, semana))}
+        dias = [(hoy + timedelta(days=i)).isoformat() for i in range(7)]
+        return {
+            "hoy": int(hoy_n or 0), "proximas": int(proximas or 0), "canceladas": int(canceladas or 0),
+            "total": int(total or 0), "ingresosProximosMxn": int(ingresos or 0),
+            "porServicio": por_servicio,
+            "porDia": [{"fecha": d, "citas": int(por_dia.get(d, 0))} for d in dias],
+            "motor": "PostgreSQL" if self.pg else "SQLite",
+            "sql": SQL_POR_SERVICIO.strip(),
+        }
+
+    def restablecer(self):
+        with self.sesion() as s:
+            self._sembrar(s)
+
+
+SQL_RESUMEN = """
+SELECT
+  COALESCE(SUM(CASE WHEN estado = 'confirmada' AND fecha = ? THEN 1 ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN estado = 'confirmada' AND fecha >= ? THEN 1 ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN estado = 'cancelada' THEN 1 ELSE 0 END), 0),
+  COUNT(*)
+FROM citas
+"""
+SQL_INGRESOS = """
+SELECT COALESCE(SUM(s.precio_mxn), 0)
+FROM citas c JOIN servicios s ON s.id = c.servicio_id
+WHERE c.estado = 'confirmada' AND c.fecha >= ?
+"""
+SQL_POR_SERVICIO = """
+SELECT s.nombre, COUNT(c.id) AS citas
+FROM servicios s
+LEFT JOIN citas c ON c.servicio_id = s.id AND c.estado = 'confirmada'
+GROUP BY s.id, s.nombre, s.orden
+ORDER BY citas DESC, s.orden
+"""
+SQL_POR_DIA = """
+SELECT fecha, COUNT(*) FROM citas
+WHERE estado = 'confirmada' AND fecha BETWEEN ? AND ?
+GROUP BY fecha
+"""
 
 
 def crear_almacen():
-    url = os.environ.get("KV_REST_API_URL") or os.environ.get("UPSTASH_REDIS_REST_URL")
-    token = os.environ.get("KV_REST_API_TOKEN") or os.environ.get("UPSTASH_REDIS_REST_TOKEN")
-    if url and token:
-        return Redis(url, token)
-    return None if EN_VERCEL else Archivo()
+    if DB_URL:
+        return BaseSQL(url=DB_URL)
+    return None if EN_VERCEL else BaseSQL(ruta=DATA_DIR / "sonrisas.db")
 
 
 ALMACEN = crear_almacen()
@@ -153,6 +259,7 @@ ALMACEN = crear_almacen()
 def almacen():
     if ALMACEN is None:
         raise SinAlmacen()
+    ALMACEN.preparar()
     return ALMACEN
 
 
@@ -160,7 +267,7 @@ def clave_admin():
     if os.environ.get("ADMIN_CLAVE"):
         return os.environ["ADMIN_CLAVE"]
     if EN_VERCEL:
-        return None  # en Vercel la clave tiene que venir de las variables de entorno
+        return None  # en Vercel solo funciona el acceso demo, salvo que definas ADMIN_CLAVE
     archivo = DATA_DIR / "admin_clave.txt"
     DATA_DIR.mkdir(exist_ok=True)
     if not archivo.exists():
@@ -195,6 +302,18 @@ def dia_semana(d):  # 0 = domingo, como en JavaScript
     return (d.weekday() + 1) % 7
 
 
+def horas_horario(d):
+    """Todas las horas de cita del horario de ese día."""
+    rango = CLINICA["horario"][dia_semana(d)]
+    if not rango:
+        return []
+    horas, dur, t = [], CLINICA["duracionMin"], a_min(rango[0])
+    while t + dur <= a_min(rango[1]):
+        horas.append(f"{t // 60:02d}:{t % 60:02d}")
+        t += dur
+    return horas
+
+
 def horas_del_dia(fecha_str):
     """Horas del horario para ese día que aún no han pasado (sin mirar reservas)."""
     d = parse_fecha(fecha_str)
@@ -204,31 +323,22 @@ def horas_del_dia(fecha_str):
     hoy = momento.date()
     if d < hoy or d > hoy + timedelta(days=CLINICA["diasAdelante"]):
         return []
-    rango = CLINICA["horario"][dia_semana(d)]
-    if not rango:
-        return []
     min_ahora = momento.hour * 60 + momento.minute + 60 if d == hoy else -1  # 1 h de margen hoy
-    horas, dur = [], CLINICA["duracionMin"]
-    t = a_min(rango[0])
-    while t + dur <= a_min(rango[1]):
-        if t > min_ahora:
-            horas.append(f"{t // 60:02d}:{t % 60:02d}")
-        t += dur
-    return horas
+    return [h for h in horas_horario(d) if a_min(h) > min_ahora]
 
 
 def horas_libres(fecha_str):
     horas = horas_del_dia(fecha_str)
     if not horas:
         return []
-    ocupadas = almacen().ocupadas(fecha_str)
+    ocupadas = almacen().ocupadas(parse_fecha(fecha_str))
     return [h for h in horas if h not in ocupadas]
 
 
-def proxima_hora():
+def proxima_hora(ocupadas):
     d = ahora().date()
     for _ in range(CLINICA["diasAdelante"] + 1):
-        libres = horas_libres(d.isoformat())
+        libres = [h for h in horas_del_dia(d.isoformat()) if (d.isoformat(), h) not in ocupadas]
         if libres:
             return {"fecha": d.isoformat(), "hora": libres[0]}
         d += timedelta(days=1)
@@ -246,7 +356,7 @@ def validar_cita(b):
         "email": txt("email", 120), "nota": txt("nota", 500),
     }
     e = {}
-    if not any(s["id"] == cita["servicio"] for s in CLINICA["servicios"]):
+    if cita["servicio"] not in IDS_SERVICIO:
         e["servicio"] = "Elige un servicio."
     if not parse_fecha(cita["fecha"]):
         e["fecha"] = "Elige una fecha."
@@ -295,10 +405,10 @@ def leer_cuerpo(environ):
 
 
 def es_admin(environ):
-    if not ADMIN_CLAVE:
-        return False
-    clave = environ.get("HTTP_X_ADMIN_CLAVE", "")
-    return hmac.compare_digest(clave.encode(), ADMIN_CLAVE.encode())
+    clave = environ.get("HTTP_X_ADMIN_CLAVE", "").encode()
+    if hmac.compare_digest(clave, DEMO_CLAVE.encode()):
+        return True
+    return bool(ADMIN_CLAVE) and hmac.compare_digest(clave, ADMIN_CLAVE.encode())
 
 
 def estatico(start, ruta):
@@ -314,28 +424,39 @@ def estatico(start, ruta):
                      [("Cache-Control", "no-cache")])
 
 
+def info_clinica():
+    hoy = ahora().date()
+    try:
+        servicios, dentistas, ocupadas = almacen().publico(hoy, hoy + timedelta(days=CLINICA["diasAdelante"]))
+        proxima = proxima_hora(ocupadas)
+    except SinAlmacen:  # sin base de datos la página sigue mostrando servicios y equipo
+        servicios, dentistas, proxima = demo.SERVICIOS, demo.DENTISTAS, None
+    return {**CLINICA, "servicios": servicios, "dentistas": dentistas, "proxima": proxima, "hoy": hoy.isoformat()}
+
+
 def rutas(environ, start):
     metodo = environ["REQUEST_METHOD"]
     ruta = environ.get("PATH_INFO", "/") or "/"
     query = parse_qs(environ.get("QUERY_STRING", ""))
     if "__ruta" in query:  # en Vercel, vercel.json reescribe /api/<ruta> a /api/index?__ruta=<ruta>
         ruta = "/api/" + query["__ruta"][0].strip("/")
+    no_autorizado = lambda: json_resp(start, 401, {"error": "Clave incorrecta"})  # noqa: E731
 
     if metodo == "GET":
         if ruta == "/api/clinica":
-            try:
-                proxima = proxima_hora()
-            except SinAlmacen:
-                proxima = None
-            return json_resp(start, 200, {**CLINICA, "proxima": proxima, "hoy": ahora().date().isoformat()})
+            return json_resp(start, 200, info_clinica())
         if ruta == "/api/disponibilidad":
             fecha = query.get("fecha", [""])[0]
             return json_resp(start, 200, {"fecha": fecha, "horas": horas_libres(fecha)})
         if ruta == "/api/citas":
             if not es_admin(environ):
-                return json_resp(start, 401, {"error": "Clave incorrecta"})
-            citas = sorted(almacen().todas(), key=lambda c: c["fecha"] + c["hora"])
-            return json_resp(start, 200, {"citas": citas, "servicios": CLINICA["servicios"]})
+                return no_autorizado()
+            citas, servicios = almacen().panel()
+            return json_resp(start, 200, {"citas": citas, "servicios": servicios})
+        if ruta == "/api/estadisticas":
+            if not es_admin(environ):
+                return no_autorizado()
+            return json_resp(start, 200, almacen().estadisticas(ahora().date()))
         if ruta.startswith("/api/"):
             return json_resp(start, 404, {"error": "No encontrado"})
         return estatico(start, unquote(ruta))
@@ -348,15 +469,21 @@ def rutas(environ, start):
             if cita["hora"] not in horas_del_dia(cita["fecha"]):
                 return json_resp(start, 409, {"errores": {"hora": "Esa hora ya no está disponible. Elige otra."}})
             nueva = {"id": str(uuid.uuid4()), **cita, "estado": "confirmada",
-                     "creada": ahora().isoformat(timespec="seconds")}
+                     "creada": ahora().replace(tzinfo=None).isoformat(timespec="seconds")}
             if not almacen().reservar(nueva):
                 return json_resp(start, 409, {"errores": {"hora": "Esa hora acaba de ocuparse. Elige otra."}})
             return json_resp(start, 201, {"cita": nueva})
 
+        if ruta == "/api/demo/restablecer":
+            if not es_admin(environ):
+                return no_autorizado()
+            almacen().restablecer()
+            return json_resp(start, 200, {"ok": True})
+
         m = re.fullmatch(r"/api/citas/([\w-]+)/cancelar", ruta)
         if m:
             if not es_admin(environ):
-                return json_resp(start, 401, {"error": "Clave incorrecta"})
+                return no_autorizado()
             cita = almacen().cancelar(m.group(1))
             if not cita:
                 return json_resp(start, 404, {"error": "No existe"})
@@ -373,7 +500,7 @@ def application(environ, start):
         return json_resp(start, 400, {"error": str(e)})
     except SinAlmacen:
         return json_resp(start, 503, {"error": "La base de datos de citas no está configurada."})
-    except Exception as e:  # p. ej. Redis no responde
+    except Exception as e:  # p. ej. la base de datos no responde
         print("Error:", repr(e))
         return json_resp(start, 500, {"error": "No pudimos completar la operación. Intenta de nuevo."})
 

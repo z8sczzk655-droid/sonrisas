@@ -6,12 +6,13 @@
     limpieza: '<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
     ortodoncia: '<rect x="3" y="9" width="18" height="6" rx="2"/><path d="M8 9v6M12 9v6M16 9v6"/>',
     blanqueamiento: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z"/>',
-    endodoncia: '<path d="M7 4c-2 0-3.5 1.6-3.5 3.8 0 2 .8 3.4 1.4 5.5.5 1.9.8 4.7 2.1 4.7 1.2 0 1.6-3 2.5-4 .3-.3.7-.3 1 0 .9 1 1.3 4 2.5 4 1.3 0 1.6-2.8 2.1-4.7.6-2.1 1.4-3.5 1.4-5.5C16.5 5.6 15 4 13 4c-1.2 0-2 .6-3 .6S8.2 4 7 4Z" transform="translate(2 1)"/>',
+    infantil: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14c.9 1.3 2.1 2 3.5 2s2.6-.7 3.5-2M9 9.5h.01M15 9.5h.01"/>',
     urgencia: '<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 2.4 17.5A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/>',
   };
   const icono = (id) =>
-    `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONOS[id] || '<circle cx="12" cy="12" r="8"/>'}</svg>`;
+    `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONOS[id] || '<circle cx="12" cy="12" r="8"/>'}</svg>`;
 
+  const pesos = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN", maximumFractionDigits: 0 });
   const pad = (n) => String(n).padStart(2, "0");
   const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const desdeISO = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
@@ -60,12 +61,29 @@
       return;
     }
 
-    $("#lista-servicios").innerHTML = clinica.servicios
-      .map((s) => `<li>${icono(s.id)}<div><h3></h3><p></p></div></li>`)
+    const lista = $("#lista-servicios");
+    lista.innerHTML = clinica.servicios
+      .map((s) => `<li><span class="ico">${icono(s.id)}</span><h3></h3><p></p><div class="meta"><span></span><strong></strong></div></li>`)
       .join("");
-    [...$("#lista-servicios").children].forEach((li, i) => {
-      $("h3", li).textContent = clinica.servicios[i].nombre;
-      $("p", li).textContent = clinica.servicios[i].descripcion;
+    lista.removeAttribute("aria-busy");
+    [...lista.children].forEach((li, i) => {
+      const s = clinica.servicios[i];
+      $("h3", li).textContent = s.nombre;
+      $("p", li).textContent = s.descripcion;
+      $(".meta span", li).textContent = `${s.duracion_min} min`;
+      $(".meta strong", li).textContent = `${pesos.format(s.precio_mxn)} MXN`;
+    });
+
+    $("#lista-equipo").innerHTML = clinica.dentistas
+      .map((d, i) => `<li><div class="avatar c${i % 4}" aria-hidden="true"></div><h3></h3><p class="esp"></p><p class="bio"></p><span class="years"></span></li>`)
+      .join("");
+    [...$("#lista-equipo").children].forEach((li, i) => {
+      const d = clinica.dentistas[i];
+      $(".avatar", li).textContent = d.nombre.replace(/^Dra?\.\s*/, "").split(" ").map((p) => p[0]).join("").slice(0, 2);
+      $("h3", li).textContent = d.nombre;
+      $(".esp", li).textContent = d.especialidad;
+      $(".bio", li).textContent = d.bio;
+      $(".years", li).textContent = `${d.anios_experiencia} años de experiencia`;
     });
 
     const grupos = resumirHorario(clinica.horario);
@@ -217,7 +235,7 @@
       <div class="confirm">
         <div class="check"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></div>
         <h3 tabindex="-1" id="confirm-title">Listo, tu cita está confirmada.</h3>
-        <p class="muted" style="margin-top:8px">Te esperamos. Si necesitas cambiarla, llámanos con tu número de cita.</p>
+        <p class="muted" style="margin-top:8px">Ya está guardada en la base de datos. Ábrela en el panel de la clínica para verla junto a las demás.</p>
         <dl>
           <dt>Servicio</dt><dd data-k="servicio"></dd>
           <dt>Fecha</dt><dd data-k="fecha"></dd>
@@ -225,7 +243,10 @@
           <dt>A nombre de</dt><dd data-k="nombre"></dd>
           <dt>N.º de cita</dt><dd data-k="id" style="font-variant-numeric:tabular-nums"></dd>
         </dl>
-        <button class="btn btn-secondary" type="button" id="otra">Agendar otra cita</button>
+        <div class="acciones">
+          <a class="btn btn-primary" href="/admin">Verla en el panel</a>
+          <button class="btn btn-secondary" type="button" id="otra">Agendar otra cita</button>
+        </div>
       </div>`;
     const set = (k, v) => ($(`[data-k="${k}"]`, card).textContent = v);
     set("servicio", servicio);
