@@ -4,64 +4,165 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <title>Citas · Sonrisas</title>
+  <title>Panel de la clínica · Sonrisas</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600&family=Fraunces:opsz,wght@9..144,400&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT,WONK@9..144,400..600,0..100,0..1&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
   <style>
-    .admin { padding: var(--s7) 0 var(--s9); }
-    .admin-head { display: flex; flex-wrap: wrap; gap: var(--s4); justify-content: space-between; align-items: end; margin-bottom: var(--s6); }
-    .login { max-width: 380px; margin: var(--s9) auto; }
-    .login .field { margin-bottom: var(--s4); }
-    .filters { display: flex; gap: var(--s2); flex-wrap: wrap; }
-    .filters button[aria-pressed="true"] { background: var(--primary-soft); border-color: var(--primary); color: var(--text); }
+    .admin { padding: var(--s6) 0 var(--s9); }
+    .admin-head { display: flex; flex-wrap: wrap; gap: var(--s4); justify-content: space-between; align-items: end; margin-bottom: var(--s5); }
+    .admin-head h1 { font-size: clamp(2rem, 4vw, 2.5rem); }
+
+    .login { max-width: 440px; margin: var(--s8) auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow); padding: var(--s6); }
+    .login h1 { font-size: 2rem; margin-top: var(--s4); }
+    .login > p { margin-top: var(--s3); }
+    .login .btn-primary { width: 100%; margin-top: var(--s5); }
+    .divider { display: flex; align-items: center; gap: var(--s3); margin: var(--s5) 0 var(--s4); color: var(--text-muted); font-size: .875rem; }
+    .divider::before, .divider::after { content: ""; flex: 1; border-top: 1px dashed var(--border); }
+    .login form { display: flex; gap: var(--s2); align-items: start; }
+    .login form .field { flex: 1; }
+
+    .notice { display: flex; flex-wrap: wrap; gap: var(--s3); justify-content: space-between; align-items: center; background: var(--sage-soft); border-radius: var(--r-md); padding: var(--s3) var(--s4) var(--s3) var(--s5); margin-bottom: var(--s5); font-weight: 600; }
+    .notice p { display: flex; align-items: center; gap: var(--s2); }
+    .notice svg { color: var(--sage); flex: none; }
+
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s4); margin-bottom: var(--s4); }
+    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--s4) var(--s5); }
+    .kpi span { font-size: .875rem; font-weight: 700; color: var(--text-muted); }
+    .kpi strong { display: block; font-family: var(--font-display); font-variation-settings: "SOFT" 100; font-weight: 500; font-size: 2.1rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+    @media (max-width: 760px) { .kpis { grid-template-columns: 1fr 1fr; } }
+
+    .charts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4); margin-bottom: var(--s6); }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--s5); }
+    .card h2 { font-family: var(--font-body); font-size: 1.0625rem; font-weight: 800; letter-spacing: 0; display: flex; justify-content: space-between; align-items: center; gap: var(--s3); }
+    @media (max-width: 860px) { .charts { grid-template-columns: 1fr; } }
+
+    .cols { display: grid; grid-template-columns: repeat(7, 1fr); gap: var(--s2); align-items: end; height: 170px; margin-top: var(--s5); }
+    .col { display: flex; flex-direction: column; align-items: center; justify-content: end; gap: 6px; height: 100%; font-size: .8125rem; color: var(--text-muted); }
+    .col .bar { width: 100%; max-width: 40px; background: var(--primary); border-radius: 8px 8px 3px 3px; min-height: 3px; }
+    .col b { color: var(--text); font-size: .875rem; font-variant-numeric: tabular-nums; }
+    .col.hoy span { color: var(--primary); font-weight: 800; }
+
+    .rows { list-style: none; margin: var(--s4) 0 0; padding: 0; display: grid; gap: var(--s3); }
+    .rows li { display: grid; grid-template-columns: 150px 1fr 28px; gap: var(--s3); align-items: center; font-size: .9375rem; }
+    .rows .track { height: 12px; background: var(--surface-alt); border-radius: var(--r-pill); overflow: hidden; }
+    .rows .fill { height: 100%; background: var(--sage); border-radius: var(--r-pill); }
+    .rows b { text-align: right; font-variant-numeric: tabular-nums; }
+    details.sql { margin-top: var(--s4); font-size: .875rem; }
+    details.sql summary { cursor: pointer; color: var(--primary); font-weight: 700; }
+    details.sql pre { margin: var(--s3) 0 0; padding: var(--s4); background: var(--surface-alt); border-radius: var(--r-sm); overflow-x: auto; font-size: .8125rem; line-height: 1.5; }
+
+    .toolbar { display: flex; flex-wrap: wrap; gap: var(--s3); justify-content: space-between; align-items: center; margin-bottom: var(--s3); }
+    .toolbar h2 { font-size: 1.6rem; }
+    .filters { display: flex; gap: var(--s2); flex-wrap: wrap; align-items: center; }
+    .filters input { min-height: 42px; width: 220px; border-radius: var(--r-pill); }
+    .filters button[aria-pressed="true"] { background: var(--primary-soft); border-color: var(--primary); color: var(--on-primary-soft); }
     .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); }
     table { width: 100%; border-collapse: collapse; font-size: .9375rem; }
     th, td { text-align: left; padding: var(--s3) var(--s4); border-bottom: 1px solid var(--border); vertical-align: top; }
-    th { font-size: .8125rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); white-space: nowrap; }
+    th { font-size: .8125rem; font-weight: 800; color: var(--text-muted); white-space: nowrap; background: var(--surface-alt); }
     tr:last-child td { border-bottom: 0; }
     td.nowrap { white-space: nowrap; font-variant-numeric: tabular-nums; }
-    .badge { display: inline-block; padding: 2px 10px; border-radius: var(--r-pill); font-size: .8125rem; font-weight: 600; }
-    .badge.confirmada { background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--success); }
+    .badge { display: inline-block; padding: 3px 12px; border-radius: var(--r-pill); font-size: .8125rem; font-weight: 800; }
+    .badge.confirmada { background: color-mix(in srgb, var(--success) 15%, transparent); color: var(--success); }
     .badge.cancelada { background: var(--surface-alt); color: var(--text-muted); }
-    tr.cancelada td:not(:last-child) { color: var(--text-muted); text-decoration: line-through; text-decoration-color: var(--border); }
+    tr.cancelada td:not(:last-child):not(:nth-last-child(2)) { color: var(--text-muted); text-decoration: line-through; text-decoration-color: var(--border); }
+    tr.nueva td { background: color-mix(in srgb, var(--sun) 14%, transparent); }
     .empty { padding: var(--s7); text-align: center; color: var(--text-muted); }
-    .nota { max-width: 32ch; color: var(--text-muted); }
+    .nota { max-width: 30ch; color: var(--text-muted); }
+    .toast { position: fixed; bottom: var(--s5); left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: var(--s3) var(--s5); border-radius: var(--r-pill); font-weight: 700; box-shadow: var(--shadow); }
   </style>
 </head>
 <body>
+  <div class="demo-bar">
+    <div class="wrap">
+      <span><strong>Proyecto de portafolio</strong> · Panel de una clínica ficticia con datos de ejemplo.</span>
+      <a href="/">← Volver al sitio</a>
+    </div>
+  </div>
   <header class="nav scrolled">
     <div class="wrap">
-      <a class="logo" href="/">Sonrisas</a>
-      <span class="small muted">Panel de citas</span>
+      <a class="logo" href="/">
+        <span class="logo-mark">
+          <svg width="24" height="24" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+            <path d="M9 3.5c-3.3 0-5.5 2.6-5.5 6 0 3.2 1.3 5.3 2.2 8.6.8 3 1.2 6.4 3.3 6.4 1.9 0 2-3.9 3.4-5.6.4-.5 1-.5 1.4 0 1.4 1.7 1.5 5.6 3.4 5.6 2.1 0 2.5-3.4 3.3-6.4.9-3.3 2.2-5.4 2.2-8.6 0-3.4-2.2-6-5.5-6-2 0-3.1 1-5 1s-3-1-5-1Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+            <path class="smile" d="M10 10.5c1.1 1.3 2.4 2 4 2s2.9-.7 4-2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </span>
+        Sonrisas
+      </a>
+      <div class="filters">
+        <span class="small muted">Panel de la clínica</span>
+        <button class="btn btn-secondary btn-sm" id="salir" type="button" hidden>Salir</button>
+      </div>
     </div>
   </header>
 
   <main class="wrap">
-    <section class="login" id="login">
-      <h1 style="font-size:2rem;margin-bottom:var(--s5)">Entrar al panel</h1>
+    <section class="login" id="login" aria-labelledby="login-title">
+      <p class="eyebrow">Acceso para reclutadores</p>
+      <h1 id="login-title">Panel de la clínica</h1>
+      <p class="muted">Aquí la clínica ve y gestiona sus citas. Entra con la cuenta demo: los datos son ficticios y puedes restablecerlos cuando quieras.</p>
+      <button class="btn btn-primary" type="button" id="entrar-demo">Entrar como demo</button>
+      <p class="divider">o con la clave de administración</p>
       <form id="form-login">
         <div class="field">
-          <label for="clave">Clave de acceso</label>
-          <input id="clave" type="password" autocomplete="current-password" required aria-describedby="err-clave">
+          <label for="clave" class="sr-only">Clave de acceso</label>
+          <input id="clave" type="password" autocomplete="current-password" placeholder="Clave" required aria-describedby="err-clave">
           <p class="error-msg" id="err-clave"></p>
         </div>
-        <button class="btn btn-primary" type="submit">Entrar</button>
+        <button class="btn btn-secondary" type="submit">Entrar</button>
       </form>
     </section>
 
     <section class="admin" id="panel" hidden>
+      <div class="notice">
+        <p>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>
+          Estás viendo datos ficticios. Crea citas, cancélalas y restablece la demo sin miedo.
+        </p>
+        <button class="btn btn-secondary btn-sm" type="button" id="restablecer">Restablecer demo</button>
+      </div>
+
       <div class="admin-head">
         <div>
-          <h1 style="font-size:2.125rem">Citas</h1>
-          <p class="muted small" id="resumen" aria-live="polite"></p>
+          <h1>Hola, equipo Sonrisas</h1>
+          <p class="muted" id="resumen" aria-live="polite"></p>
         </div>
+        <a class="btn btn-primary btn-sm" href="/#agendar">Crear una cita</a>
+      </div>
+
+      <div class="kpis">
+        <div class="kpi"><span>Citas hoy</span><strong id="k-hoy">–</strong></div>
+        <div class="kpi"><span>Próximas</span><strong id="k-proximas">–</strong></div>
+        <div class="kpi"><span>Canceladas</span><strong id="k-canceladas">–</strong></div>
+        <div class="kpi"><span>Ingreso estimado</span><strong id="k-ingresos">–</strong></div>
+      </div>
+
+      <div class="charts">
+        <div class="card">
+          <h2>Próximos 7 días <span class="small muted" style="font-weight:600">citas confirmadas</span></h2>
+          <div class="cols" id="por-dia" role="img"></div>
+        </div>
+        <div class="card">
+          <h2>Citas por servicio <span class="tag" id="motor">SQL</span></h2>
+          <ul class="rows" id="por-servicio"></ul>
+          <details class="sql">
+            <summary>Ver la consulta SQL</summary>
+            <pre><code id="sql"></code></pre>
+          </details>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <h2>Citas</h2>
         <div class="filters" role="group" aria-label="Filtrar citas">
+          <label for="buscar" class="sr-only">Buscar paciente</label>
+          <input id="buscar" type="search" placeholder="Buscar paciente…">
           <button class="btn btn-secondary btn-sm" data-f="proximas" aria-pressed="true">Próximas</button>
           <button class="btn btn-secondary btn-sm" data-f="todas" aria-pressed="false">Todas</button>
-          <button class="btn btn-secondary btn-sm" id="salir" type="button">Salir</button>
         </div>
       </div>
       <div class="table-wrap">

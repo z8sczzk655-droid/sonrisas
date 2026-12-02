@@ -2,16 +2,33 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "outputDirectory": "public",
   "cleanUrls": true,
+  "functions": {
+    "api/index.py": {
+      "includeFiles": "db/schema.sql"
+    }
+  },
   "rewrites": [
-    { "source": "/api/:ruta*", "destination": "/api/index?__ruta=:ruta*" }
+    {
+      "source": "/api/:ruta*",
+      "destination": "/api/index?__ruta=:ruta*"
+    }
   ],
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "Referrer-Policy", "value": "same-origin" },
-        { "key": "X-Frame-Options", "value": "DENY" }
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "same-origin"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        }
       ]
     }
   ]
